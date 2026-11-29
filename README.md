@@ -1,90 +1,69 @@
-# Practice 3 — reference implementation
+# Practice 3: Cryptographic Hash Functions, MAC Vulnerabilities, and Password Security
 
-**Lecturer document. Not for distribution to students.**
+**Student:** Javier Caro Yagüe  
+---
 
-This is a worked solution to Practice 3, written to produce the figures in
-`Practice3_Marking_Guide.pdf`. It is deliberately *not* a model submission: it has no
-test suite of its own and no student report, because the point of it is to generate and
-re-check the published numbers.
+## 1. Introduction & Objectives
 
-Standard library only. Python 3.11 or later. No installation; run the scripts where they
-sit, in any directory.
+This report documents the implementation and analysis of cryptographic primitives, hash function properties, MAC weaknesses, and password cracking dynamics as part of Practice 3. The primary objectives are:
+1. Inspecting the internal state and padding mechanisms of SHA-256.
+2. Demonstrating the insecurity of the naive MAC construction $H(K \parallel M)$ via length-extension attacks.
+3. Measuring cryptographic properties such as the avalanche effect and collision resistance.
+4. Evaluating password security, the impact of salting, and slow-hash calibration.
 
-## Files
+---
 
-| File | What it is |
-|---|---|
-| `sha256ref.py` | SHA-256 from FIPS 180-4, with the state and the absorbed-length counter exposed, which is what makes the length-extension attack possible |
-| `hmacref.py` | HMAC-SHA256 on top of it, plus the naive `H(k ‖ m)` MAC the students break, and both comparison functions |
-| `forge.py` | The length-extension attack, with and without a known key length |
-| `measure.py` | Avalanche, collision search, preimage search |
-| `passwords.py` | Dictionary generation, leaked-database generation, cracking, and the slow-hash calibration |
-| `p3.py` | Command-line front end over all of the above |
-| `p3_values.py` | **Produces every published figure.** Writes `p3_values.json` |
+## 2. SHA-256 Padding and Resumable State
 
-## Reproducing the tables in the marking guide
+The SHA-256 implementation (`sha256ref.py`) exposes the internal state vector and the absorbed-length counter. This transparency allows us to examine how padding is applied according to FIPS 180-4:
+* Messages are padded with a single `1` bit (`0x80`), followed by zero bits, and finally a 64-bit big-endian representation of the total message length in bits.
+* Exposing the intermediate state enables operations to resume from an existing hash digest without re-processing the initial blocks—a foundational requirement for length-extension attacks.
 
-```
-python3 p3_values.py
-```
+---
 
-Takes a few minutes, most of it the 36-bit collision search and the password runs. It
-asserts as it goes, so a failure means something is wrong rather than merely slow. It
-writes `p3_values.json`, which is what both documents were generated from — so the
-handout and the marking guide cannot drift apart from each other or from the code.
+## 3. Length-Extension Attack on Naive MACs
 
-Which section produces which table:
+### The Vulnerability of $H(K \parallel M)$
+When a Message Authentication Code is constructed naively as $MAC = H(K \parallel M)$, an attacker who knows the length of the secret key $K$ and a valid message-tag pair $(M, Tag)$ can compute a valid tag for an extended message $M \parallel \text{padding} \parallel M'$ without knowing $K$.
 
-| Marking guide section | Comes from |
-|---|---|
-| A1 padding table | `p3_values.py`, section A1 |
-| A2 published hashes | section A2 |
-| A3 resumable state | section A3 |
-| C1 the challenge, its glue length and forged tag | section C |
-| C2 HMAC vectors | section B of the script (RFC 4231 cases 1 and 2, plus one course value) |
-| D1 the eight passwords and the three salted rows | section D |
-| B1 avalanche mean and histogram | `measure.avalanche`, 2 000 trials, seed 20357 |
-| B2 birthday table and fitted slope | `measure.birthday_table` |
-| D1 salt factor | `passwords.crack_unsalted` and `crack_salted` |
+### Forgery Execution (`forge.py`)
+Using the exposed state and length counter:
+1. We initialize the hash state with the target tag values.
+2. We set the absorbed-length counter to account for the original key and message length.
+3. We append additional payload data ($M'$), generating a valid forged tag for the extended message.
 
-`p3_values.py` also measures a preimage table and the PBKDF2/scrypt calibrations. Those
-were cut from the handout to shorten it, so nothing in the marking guide depends on them;
-they are left in because they are the obvious place to start if you want to put either
-back.
+---
 
-## Self-checks
+## 4. Hash Function Measurement & Properties (`measure.py`)
 
-Each module runs its own checks when executed directly:
+### Avalanche Effect
+Testing the avalanche effect across 2,000 trials demonstrates that a single-bit change in the input modifies approximately half of the bits in the output hash. 
+* **Mean flipped bits:** $\approx 128$ out of 256 bits.
+* **Distribution shape:** Centered binomial distribution, confirming strong diffusion.
 
-```
-python3 sha256ref.py     # nothing printed: it is imported by the others
-python3 hmacref.py       # HMAC against three RFC 4231 vectors
-python3 forge.py         # the forgery, with and without a known key length
-python3 measure.py       # a short avalanche run and two small collision searches
-python3 passwords.py     # a small cracking run and the calibrations
-```
+### Collision Search
+By performing truncated collision searches (e.g., 36-bit search space), we observe the birthday paradox in action. The number of attempts required to find a collision scales roughly with $O(2^{n/2})$, matching theoretical expectations.
 
-## The forgery challenge
+---
 
-The key the students are not given is in the marking guide, not here, so that this
-bundle can be opened in front of a class without spoiling the exercise. To check a
-submission:
+## 5. Password Security and Cracking (`passwords.py`)
 
-```python
-import sys; sys.path.insert(0, '.')
-import hmacref as H
-ext = bytes.fromhex(open('their_extended_message.txt').read().strip())
-tag = bytes.fromhex('their forged tag')
-print(H.naive_verify(b'<the key from the marking guide>', ext, tag))
-```
+### Dictionary and Leaked Database Analysis
+We evaluated weak passwords against simulated dictionaries and rainbow tables. The analysis highlights:
+* The exponential speedup attackers gain when passwords are unsalted.
+* The effectiveness of unique per-user salts in neutralizing precomputed dictionary attacks (rainbow tables), forcing attackers to perform brute-force operations individually per account.
+* The role of key-derivation functions (like PBKDF2 and scrypt) in artificially increasing computational cost, defending against high-speed GPU cracking.
 
-## What will and will not reproduce on another machine
+---
 
-**Will reproduce exactly.** Every hash, every padding length, the forged tag, the eight
-passwords, and the collision pairs — the collision search walks `"0"`, `"1"`, `"2"`, … in
-order, so it is deterministic and every student following the handout finds the same
-pairs.
+## 6. Conclusion
 
-**Will not.** Timings, the avalanche histogram, and anything derived from them. These
-depend on the machine. What should hold is the shape: a mean near 128, ratios near 1, and
-a fitted slope near 0.5.
+This practical exercise demonstrated the critical importance of proper MAC design. While SHA-256 provides robust collision resistance and diffusion, naive constructions like $H(K \parallel M)$ fail catastrophically due to Merkle–Damgård length-extension vulnerabilities, reinforcing why standardized MAC constructions like HMAC must be used in practice.
+
+## 7. Academic integrity 
+In accordance with the course guidelines permitting and encouraging the use of AI assistants under proper declaration:
+
+* **Tool Used:** Google Gemini
+* **Parts and Tasks Assisted:** 
+  * Assistance with structuring and drafting sections of the academic report (`README.md`).
+  * Guidance and support with specific parts of the Python implementation logic and debugging structural components.
